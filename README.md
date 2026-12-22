@@ -1,117 +1,137 @@
 # Human Activity Recognition: BiLSTM vs Transformer
 
-Compares a stacked BiLSTM (TensorFlow/Keras) with a supervised patch Transformer (PyTorch) on the UCI HAR dataset, using identical subject splits, 9 sensor channels and 6 activity classes.
+This project compares two models on the UCI HAR dataset (phone sensor data
+for 6 activities: walking, walking upstairs, walking downstairs, sitting,
+standing, laying):
 
-## Results
+- a stacked BiLSTM in TensorFlow/Keras (`models/bilstm.py`)
+- a patch Transformer in PyTorch (`models/supervised_transformer.py`)
 
-Full training runs: Transformer 92.81% test accuracy / 92.65% macro F1; BiLSTM 89.65% accuracy / 89.66% macro F1. These are single-seed results, and the two models use different frameworks and compute budgets.
+Both models use the same prepared data: 128-step windows, 9 sensor channels
+(body acceleration XYZ, body gyroscope XYZ, total acceleration XYZ), the
+official UCI HAR test split, and a subject-disjoint validation split taken
+from the official training subjects. Normalization is fitted on training
+subjects only (`data.py`).
 
-## Tech
+## Saved results — read this first
 
-Python, TensorFlow/Keras, PyTorch
+The saved full-training results in `results/full_training/` are:
 
----
+| Model | Test accuracy | Test macro F1 |
+| --- | ---: | ---: |
+| Transformer (PyTorch, CPU) | 92.81% | 92.65% |
+| BiLSTM (PyTorch, CUDA) | 89.65% | 89.66% |
 
-# Human Activity Recognition: BiLSTM and Transformer
-
-A focused comparison of a stacked bidirectional LSTM and a supervised patch Transformer on UCI HAR. Includes data preparation, training, checkpoint selection, and test evaluation. Both models use identical subject splits, normalization, nine sensor channels, and activity labels.
+These are single-seed (seed 42) results. Important: the saved BiLSTM run used
+a PyTorch implementation (`results/full_training/bilstm/config.json` records
+`"backend": "torch"`), and that PyTorch BiLSTM code is **not in this
+repository**. The BiLSTM code here is the TensorFlow/Keras version, so
+re-running training from this repo will not exactly reproduce the saved
+BiLSTM number. See `results/full_training/README.md` for the full protocol
+(5,551 train / 1,801 validation / 2,947 test windows).
 
 ## Models
 
 | Model | Architecture | Framework |
 | --- | --- | --- |
-| BiLSTM | Bidirectional(LSTM(128)) -> Bidirectional(LSTM(64)) -> Dense(128) -> Dense(64) -> 6 classes | TensorFlow/Keras |
-| Transformer | 16-step patches -> 128-dimensional embeddings -> 4 encoder blocks, 4 heads -> average pooling -> 6 classes | PyTorch |
-
-See [SOURCES.md](SOURCES.md) for component credits and licensing. The BiLSTM uses two bidirectional recurrent layers, with no convolution or attention. The Transformer is trained with labels from scratch.
+| BiLSTM | Bidirectional LSTM(128) → Bidirectional LSTM(64) → Dense(128) → Dense(64) → 6 classes, with dropout; L2 penalty on the first dense layer only | TensorFlow/Keras |
+| Transformer | 16-step patches → 128-dim embeddings → 4 encoder blocks, 4 heads → average pooling → 6 classes | PyTorch |
 
 ## Setup
 
-Use Python 3.11 or newer with versions supported by both frameworks. Commands below are for PowerShell from this folder.
-
-```powershell
+```sh
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+source .venv/bin/activate        # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-For the exact direct dependency versions used during local validation, see `requirements-tested.txt`.
-
-On macOS/Linux activate with `source .venv/bin/activate`. PyTorch automatically uses CUDA when available; native Windows TensorFlow uses CPU with current pip packages. Use WSL2 and an appropriate TensorFlow GPU installation for TensorFlow GPU training. `--device` controls PyTorch only.
+`requirements-tested.txt` lists the direct dependency versions recorded for
+local validation (Python 3.13.9 on Windows). Note that both TensorFlow and
+PyTorch are installed, which is a large download.
 
 ## Prepare data
 
-Obtain and extract UCI HAR (Human Activity Recognition Using Smartphones). Point `--dataset` at the folder containing `train` and `test`, each with `Inertial Signals`. No dataset is bundled.
+Download and extract the UCI HAR dataset yourself — no dataset is bundled.
+Point `--dataset` at the folder containing `train` and `test`:
 
-```powershell
-python data.py --dataset "C:\path\to\UCI HAR Dataset"
+```sh
+python data.py --dataset "path/to/UCI HAR Dataset"
 ```
 
-Windows are already 128 samples long at 50 Hz; no additional windowing is applied. The channel order is body acceleration XYZ, body gyroscope XYZ, total acceleration XYZ. Official labels become 0..5: walking, walking upstairs, walking downstairs, sitting, standing, laying.
+This writes `data/processed/dataset.npz` and `data/processed/manifest.json`.
 
-The official test partition is retained. A seeded group split reserves 20% of the actual official training subjects for validation; windows from one person cannot cross partitions. Per-channel normalization is fitted on the remaining training windows. `data/processed/manifest.json` records subject IDs, counts, channels, and labels; `dataset.npz` includes normalization parameters. Do not change the prepared data between model runs.
+## Train, evaluate, compare
 
-## Train
-
-```powershell
+```sh
 python train.py --model bilstm --output runs/bilstm
 python train.py --model transformer --output runs/transformer
-```
-
-Both default to 100 epochs, batch size 64, Adam at 0.001, seed 42, and early stopping after 15 epochs without improvement in validation macro F1. The best checkpoint is saved by validation macro F1, along with `config.json` and `history.csv`. Existing nonempty output directories are protected; choose a new `--output` for another experiment. Seeds improve repeatability but do not guarantee identical results across frameworks or hardware.
-
-For a short pipeline check use `--epochs 1`; this is not a meaningful benchmark. Train both to convergence before comparing performance. The frameworks and model sizes differ, so identical settings do not establish equal compute budgets. TensorFlow includes dense-layer L2 regularization.
-
-## Training with the robotics environment
-
-The robotics environment can train the PyTorch BiLSTM on CUDA and the Transformer on CPU:
-
-```powershell
-conda activate robotics
-python train.py --model bilstm --backend torch --device cuda --output runs/bilstm-gpu-full
-python train.py --model transformer --device cpu --output runs/transformer-cpu-full
-python evaluate.py --run runs/bilstm-gpu-full --device cuda
-python evaluate.py --run runs/transformer-cpu-full --device cpu
-python compare.py runs/bilstm-gpu-full runs/transformer-cpu-full
-```
-
-The PyTorch BiLSTM preserves the two bidirectional LSTM widths, classifier, dense-layer L2 penalty, and dropout rates. Input dropout uses a mask shared over time; framework initialization and dropout sampling differ, so training trajectories need not match TensorFlow. A shared-weight test checks that both implementations agree at inference. Both full runs use the same seed, data, Adam learning rate, epoch limit, and validation-based stopping protocol. TensorFlow remains available as the default BiLSTM backend.
-
-## Evaluate and compare
-
-```powershell
 python evaluate.py --run runs/bilstm
 python evaluate.py --run runs/transformer
 python compare.py runs/bilstm runs/transformer
 ```
 
-Evaluation loads the best validation checkpoint and uses the official held-out test data. Each `runs/<model>/evaluation` contains accuracy, macro F1, a per-class classification report, confusion matrix CSV/PNG, and predictions with probabilities. Comparison writes `runs/comparison.csv`. A dataset SHA-256 check prevents accidental evaluation or comparison against different prepared data. Use the test set for final reporting; repeated test-driven tuning compromises its held-out role.
+Defaults: up to 100 epochs, batch size 64, Adam at learning rate 0.001,
+seed 42, early stopping after 15 epochs without improvement in validation
+macro F1. The best checkpoint (by validation macro F1) is saved in the run
+folder with `config.json` and `history.csv`. Training refuses to overwrite a
+non-empty output folder. `--device` applies to the PyTorch Transformer only;
+the TensorFlow BiLSTM uses whatever device TensorFlow finds.
 
-Completed full runs achieved **92.81% test accuracy / 92.65% macro F1 for Transformer** and **89.65% / 89.66% for BiLSTM**. See [full training results](results/full_training/README.md) for the protocol, histories, plots, and limitations. These are single-seed measurements.
+Evaluation uses the official held-out test split and writes accuracy, macro
+F1, a per-class report, confusion matrix (CSV/PNG), and predictions to
+`runs/<model>/evaluation/`. A dataset SHA-256 check stops evaluation against
+different prepared data. `compare.py` writes `runs/comparison.csv`.
+
+For a quick pipeline check only, add `--epochs 1`. That is not a benchmark.
 
 ## Hardware reference
 
-The [hardware setup guide](docs/HARDWARE_SETUP_GUIDE.md) includes ESP32 / Arduino Uno/Nano + MPU-6050 components, pin connections, calibration, firmware upload, serial/BLE formats, and the channel mapping required by these models. Firmware sketches are included in `hardware/firmware/`.
+`docs/HARDWARE_SETUP_GUIDE.md` explains ESP32 / Arduino Uno/Nano + MPU-6050
+wiring and calibration, and the firmware sketches are in `hardware/firmware/`.
+The boards stream sensor data to a PC. Live inference from a real sensor is
+**not** implemented: there is no serial receiver or host preprocessing code,
+and no on-device inference. No physical-sensor accuracy is claimed.
 
-The boards stream sensor data to a PC. Live sensor inference is not wired into the training/evaluation commands; the guide explains the preprocessing needed for that integration.
+## Tests
 
-## Checks
-
-```powershell
+```sh
 python -m unittest discover -s tests -v
 ```
 
-See [VALIDATION.md](VALIDATION.md) for project validation details.
+## Repository structure
 
-## GitHub
-
-Raw data, processed arrays, environments, weights, and generated runs are excluded by `.gitignore`. Component credits and licensing are documented in [SOURCES.md](SOURCES.md).
-
-A local repository is already initialized on `main`. To record the source files:
-
-```powershell
-git add .
-git commit -m "Add BiLSTM and Transformer HAR comparison"
+```text
+.
+├── data.py               # UCI HAR preparation (subject-disjoint split)
+├── train.py              # train BiLSTM (TensorFlow) or Transformer (PyTorch)
+├── evaluate.py           # evaluate a run on the official test split
+├── compare.py            # compare evaluated runs
+├── metrics.py            # shared accuracy / macro-F1 / report writing
+├── models/               # bilstm.py + Transformer components
+├── hardware/firmware/    # ESP32 and Arduino MPU-6050 sketches
+├── docs/                 # hardware setup guide
+├── results/full_training/  # saved full-training results (see note above)
+├── tests/                # pipeline tests
+├── requirements.txt
+├── requirements-tested.txt
+├── SOURCES.md            # component credits and licensing notes
+└── LICENSE
 ```
 
-Create an empty repository on GitHub, then add its remote and push. No GitHub repository is created or published by these files.
+Raw data, processed arrays, environments, weights, and generated runs are
+excluded by `.gitignore`.
+
+## Licensing note
+
+See `SOURCES.md`: the MIT notice in `LICENSE` covers the Transformer
+components; no license grant is included for the BiLSTM or firmware
+components. The UCI HAR dataset is not redistributed; obtain and cite it
+under its own terms.
+
+## Limitations
+
+- Single-seed results; no statistical comparison across seeds.
+- The two saved runs used different devices (CUDA vs CPU) and the saved
+  BiLSTM run used code that is not in this repo (see above).
+- No live-sensor or on-device inference, and no accuracy claim for real
+  sensor recordings.
