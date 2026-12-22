@@ -1,3 +1,17 @@
+# Human Activity Recognition: BiLSTM vs Transformer
+
+Compares a stacked BiLSTM (TensorFlow/Keras) with a supervised patch Transformer (PyTorch) on the UCI HAR dataset, using identical subject splits, 9 sensor channels and 6 activity classes.
+
+## Results
+
+Full training runs: Transformer 92.81% test accuracy / 92.65% macro F1; BiLSTM 89.65% accuracy / 89.66% macro F1. These are single-seed results, and the two models use different frameworks and compute budgets.
+
+## Tech
+
+Python, TensorFlow/Keras, PyTorch
+
+---
+
 # Human Activity Recognition: BiLSTM and Transformer
 
 A focused comparison of a stacked bidirectional LSTM and a supervised patch Transformer on UCI HAR. Includes data preparation, training, checkpoint selection, and test evaluation. Both models use identical subject splits, normalization, nine sensor channels, and activity labels.
